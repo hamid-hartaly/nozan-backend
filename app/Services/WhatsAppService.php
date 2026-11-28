@@ -73,49 +73,50 @@ class WhatsAppService
         return (bool) ($this->configDiagnostics()['valid'] ?? false);
     }
 
-      public function sendJobCreatedMessage(ServiceJob $job): bool
+       public function sendJobCreatedMessage(ServiceJob $job): bool
     {
-        if (! $job->customer_phone) {
-            Log::info('Standing: Skipping job created message - missing customer phone', [
-                'job_code' => $job->job_code,
-            ]);
-
+        if (! $this->isConfigured() || ! $job->customer_phone) {
             return false;
         }
 
-        $customerName = $this->safeCustomerName($job->customer_name);
-        $deviceName = $this->safeDeviceName($job->tv_model);
-        $issue = trim((string) $job->issue) !== '' ? trim((string) $job->issue) : '-';
-        $trackingUrl = $this->buildTrackingUrl($job);
+        $issue = trim(preg_replace('/\s+/', ' ', (string) $job->issue)) ?: '-';
+
+        if (config('services.whatsapp.job_created_template')) {
+            return $this->sendTemplate(
+                $job->customer_phone,
+                (string) config('services.whatsapp.job_created_template'),
+                (string) config('services.whatsapp.job_created_language', 'ar'),
+                [
+                    $this->safeCustomerName($job->customer_name),
+                    (string) $job->job_code,
+                    $this->safeDeviceName($job->tv_model),
+                    $issue,
+                    $this->buildTrackingUrl($job),
+                ]
+            );
+        }
 
         $message = implode("\n", [
-            "سڵاو {$customerName}،",
+            "سڵاو {$this->safeCustomerName($job->customer_name)}،",
             '',
-            'جۆبەکەتان ئێستا لە دۆخی چاوەڕوانیدایە.',
-            "ژمارەی جۆب: {$job->job_code}",
-            "ئامێر: {$deviceName}",
+            'کارەکە ئێستا لە دۆخی چاوەڕوانیدایە',
+            "ژمارەی کار: {$job->job_code}",
+            "ئامێر: {$this->safeDeviceName($job->tv_model)}",
             "کێشە: {$issue}",
             '',
-            'ئێمە لەسەر ئەم ژمارەی واتساپدا ئاگاداریتان دەکەینەوە.',
+            "بۆ بەدواداچوون: {$this->buildTrackingUrl($job)}",
             '',
-            "بۆ بەدواداچوون: {$trackingUrl}",
-            '',
-            "مرحبا {$customerName}،",
-            '',
+            "مرحبا {$this->safeCustomerName($job->customer_name)}،",
             'طلبكم الآن في حالة الانتظار.',
             "رقم الطلب: {$job->job_code}",
-            "الجهاز: {$deviceName}",
+            "الجهاز: {$this->safeDeviceName($job->tv_model)}",
             "المشكلة: {$issue}",
+            "للمتابعة: {$this->buildTrackingUrl($job)}",
             '',
-            'سنقوم بإخطاركم على هذا الرقم.',
-            '',
-            "للمتابعة: {$trackingUrl}",
-            '',
-            'سوپاس بۆ متمانەکردنتان بە سەنتەری نۆزان.',
             'شكراً لثقتكم بمركز نوزان.',
         ]);
 
-        return $this->sendViaStanding($job->customer_phone, $message, WhatsAppEvent::JOB_CREATED->templateName());
+        return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::JOB_CREATED->templateName());
     }
 
         private function sendViaStanding(string $phoneNumber, string $messageBody, string $templateName): bool
