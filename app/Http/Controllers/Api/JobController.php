@@ -359,35 +359,7 @@ class JobController extends Controller
             $customer->save();
         }
 
-        $duplicateOpenJobQuery = ServiceJob::query()
-            ->whereNotIn('status', ['OUT', 'CHECKED_OUT']);
-
-        if ($customer?->id) {
-            $duplicateOpenJobQuery->where(function ($query) use ($customer, $resolvedCustomerName, $resolvedCustomerPhone): void {
-                $query
-                    ->where('customer_record_id', $customer->id)
-                    ->orWhere(function ($legacyQuery) use ($resolvedCustomerName, $resolvedCustomerPhone): void {
-                        $legacyQuery
-                            ->where('customer_name', $resolvedCustomerName)
-                            ->where('customer_phone', $resolvedCustomerPhone);
-                    });
-            });
-        } else {
-            $duplicateOpenJobQuery
-                ->where('customer_name', $resolvedCustomerName)
-                ->where('customer_phone', $resolvedCustomerPhone);
-        }
-
-        $existingOpenJob = $duplicateOpenJobQuery
-            ->orderByDesc('created_at')
-            ->first();
-
-        if ($existingOpenJob instanceof ServiceJob) {
-            return response()->json([
-                'message' => "Open job already exists for this customer: {$existingOpenJob->job_code}",
-                'job_code' => (string) $existingOpenJob->job_code,
-            ], 422);
-        }
+      
 
         $job = ServiceJob::create([
             'customer_id' => $customer ? (string) $customer->id : null,
