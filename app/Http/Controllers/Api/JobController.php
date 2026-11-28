@@ -303,7 +303,6 @@ class JobController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        /** @var User $user */
         $user = $request->user();
         abort_unless($user instanceof User && $user->roleEnum()->canCreateJob(), 403);
 
@@ -332,7 +331,6 @@ class JobController extends Controller
             $customer = Customer::find($payload['customer_id']);
         }
 
-        // If a phone is explicitly submitted, trust it over a potentially stale customer_id.
         if ($submittedCustomerPhone !== '') {
             if (! $customer instanceof Customer || trim((string) $customer->phone) !== $submittedCustomerPhone) {
                 $customer = Customer::firstOrCreate(
@@ -353,7 +351,6 @@ class JobController extends Controller
             ? $submittedCustomerPhone
             : trim((string) ($customer?->phone ?? ''));
 
-        // Keep customer profile in sync with the latest submitted name for this phone.
         if ($customer instanceof Customer && $resolvedCustomerName !== '' && trim((string) $customer->name) !== $resolvedCustomerName) {
             $customer->name = $resolvedCustomerName;
             $customer->save();

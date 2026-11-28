@@ -73,48 +73,103 @@ class WhatsAppService
         return (bool) ($this->configDiagnostics()['valid'] ?? false);
     }
 
-    public function sendJobCreatedMessage(ServiceJob $job): bool
+      public function sendJobCreatedMessage(ServiceJob $job): bool
     {
-        if (! $this->isConfigured()) {
-            Log::warning('WhatsApp: Skipping job created message - service not configured', [
-                'job_code' => $job->job_code,
-                'phone_number_id_present' => $this->phoneNumberId !== '',
-                'access_token_present' => $this->accessToken !== '',
-            ]);
-
-            return false;
-        }
-
         if (! $job->customer_phone) {
-            Log::info('WhatsApp: Skipping job created message - missing customer phone', [
+            Log::info('Standing: Skipping job created message - missing customer phone', [
                 'job_code' => $job->job_code,
             ]);
 
             return false;
         }
 
-        $trackingUrl = $this->buildTrackingUrl($job);
         $customerName = $this->safeCustomerName($job->customer_name);
         $deviceName = $this->safeDeviceName($job->tv_model);
-        $category = $this->safeCategory($job->category);
+        $issue = trim((string) $job->issue) !== '' ? trim((string) $job->issue) : '-';
+        $trackingUrl = $this->buildTrackingUrl($job);
 
-        $message = sprintf(
-            "سڵاو %s،\n\nئامێرەکەتان بە سەرکەوتوویی لە سەنتەری نۆزان بۆ چاککردنەوەی تەلەفزیۆن تۆمار کرا.\n\nژمارەی جۆب: %s\nئامێر: %s\nجۆر: %s\n\nتکایە ئەم ژمارەیە پارێزە بۆ هەر پەیوەندییەکی داهاتوو.\nبۆ بەدواداچوونی دۆخی چاککردن، ئەم بەستەرە بەکاربهێنە:\n%s\n\nژمارەی سەنتەر: %s\n\nسوپاس بۆ متمانەکردنتان بە سەنتەری نۆزان.\n\nمرحبا %s،\n\nتم استلام جهازكم وتسجيله بنجاح في مركز نوزان لصيانة أجهزة التلفزيون.\n\nرقم الطلب: %s\nالجهاز: %s\nالنوع: %s\n\nيرجى الاحتفاظ برقم الطلب لأي متابعة لاحقة.\nيمكنكم متابعة حالة الإصلاح عبر الرابط التالي:\n%s\n\nرقم المركز: %s\n\nشكراً لثقتكم بمركز نوزان.",
-            $customerName,
-            $job->job_code,
-            $deviceName,
-            $category,
-            $trackingUrl,
-            $this->supportNumber,
-            $customerName,
-            $job->job_code,
-            $deviceName,
-            $category,
-            $trackingUrl,
-            $this->supportNumber
-        );
+        $message = implode("\n", [
+            "سڵاو {$customerName}،",
+            '',
+            'جۆبەکەتان ئێستا لە دۆخی چاوەڕوانیدایە.',
+            "ژمارەی جۆب: {$job->job_code}",
+            "ئامێر: {$deviceName}",
+            "کێشە: {$issue}",
+            '',
+            'ئێمە لەسەر ئەم ژمارەی واتساپدا ئاگاداریتان دەکەینەوە.',
+            '',
+            "بۆ بەدواداچوون: {$trackingUrl}",
+            '',
+            "مرحبا {$customerName}،",
+            '',
+            'طلبكم الآن في حالة الانتظار.',
+            "رقم الطلب: {$job->job_code}",
+            "الجهاز: {$deviceName}",
+            "المشكلة: {$issue}",
+            '',
+            'سنقوم بإخطاركم على هذا الرقم.',
+            '',
+            "للمتابعة: {$trackingUrl}",
+            '',
+            'سوپاس بۆ متمانەکردنتان بە سەنتەری نۆزان.',
+            'شكراً لثقتكم بمركز نوزان.',
+        ]);
 
-        return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::JOB_CREATED->templateName());
+        return $this->sendViaStanding($job->customer_phone, $message, WhatsAppEvent::JOB_CREATED->templateName());
+    }
+
+        private function sendViaStanding(string $phoneNumber, string $messageBody, string $templateName): bool
+    {
+        $token = trim((string) config('services.standing.token', ''));
+        $url = trim((string) config('services.standing.url', ''));
+
+        if ($token === '' || $url === '') {
+            Log::warning('Standing: token or url is not configured', ['template' => $templateName]);
+
+            return false;
+        }
+
+        try {
+            $recipient = ltrim($this->formatPhoneNumber($phoneNumber), '+');
+
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->asJson()
+                ->timeout(15)
+                ->post($url, [
+                    'recipient' => $recipient,
+                    'sender_id' => config('services.standing.sender_id'),
+                    'type' => config('services.standing.type', 'whatsapp'),
+                    'message' => $messageBody,
+                    'lang' => 'en',
+                ]);
+
+            if (! $response->successful()) {
+                Log::error('Standing message send failed', [
+                    'phone' => $recipient,
+                    'template' => $templateName,
+                    'status' => $response->status(),
+                    'response' => $response->body(),
+                ]);
+
+                return false;
+            }
+
+            Log::info('Standing message sent', [
+                'phone' => $recipient,
+                'template' => $templateName,
+                'response' => $response->json(),
+            ]);
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::error('Standing message send failed', [
+                'error' => $e->getMessage(),
+                'template' => $templateName,
+            ]);
+
+            return false;
+        }
     }
 
     public function sendBookingSubmittedMessage(string $customerPhone, ?string $customerName = null): bool

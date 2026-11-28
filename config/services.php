@@ -43,6 +43,12 @@ return [
         'verify_ssl' => env('WHATSAPP_VERIFY_SSL', true),
         'ca_bundle' => env('WHATSAPP_CA_BUNDLE', ''),
     ],
+        'standing' => [
+        'url' => env('STANDING_SMS_URL', 'https://gateway.standingtech.com/api/v4/sms/send'),
+        'token' => env('STANDING_SMS_TOKEN'),
+        'sender_id' => env('STANDING_SMS_SENDER_ID'),
+        'type' => env('STANDING_SMS_TYPE', 'whatsapp'),
+    ],
 
     'frontend' => [
         'url' => env('FRONTEND_URL_WWW', env('FRONTEND_URL', 'https://www.nozan-service.com')),
