@@ -11,8 +11,35 @@ use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\AppConfigController;
 use App\Http\Controllers\Api\AdminManagementController;
 use Illuminate\Support\Facades\Route;
-
+use Illuminate\Http\Request;
 // Note: File will be fully reconstructed with all required routes below
+
+
+
+
+
+Route::get('/watest', function (Request $request) {
+    $key = (string) config('services.whatsapp.test_key');
+    abort_unless($key !== '' && hash_equals($key, (string) $request->query('key')), 404);
+
+    $svc = app(\App\Services\WhatsAppService::class);
+
+    $r = Http::withBasicAuth(config('services.vonage.api_key'), config('services.vonage.api_secret'))
+        ->post(config('services.vonage.url'), [
+            'channel' => 'whatsapp',
+            'from' => ltrim((string) config('services.vonage.from'), '+'),
+            'to' => '9647731704370',
+            'message_type' => 'text',
+            'text' => 'Test from Vercel',
+        ]);
+
+    return [
+        'config' => $svc->configDiagnostics(),
+        'vonage_status' => $r->status(),
+        'vonage_body' => $r->json() ?? $r->body(),
+    ];
+});
+
 
 Route::get('/health', static fn () => response()->json([
     'status' => 'ok',
