@@ -19,8 +19,14 @@ use Illuminate\Support\Facades\Http;
 
 Route::get('/watest', function (Request $request) {
     $key = (string) config('services.whatsapp.test_key');
-    abort_unless($key !== '' && hash_equals($key, (string) $request->query('key')), 404);
 
+    if ($key === '') {
+        return response()->json(['error' => 'test_key is EMPTY on server. Check config/services.php and the Laravel Cloud env var, then redeploy.'], 500);
+    }
+    if (! hash_equals($key, (string) $request->query('key'))) {
+        return response()->json(['error' => 'key does not match'], 403);
+    }
+    
     $svc = app(\App\Services\WhatsAppService::class);
 
     $r = Http::withBasicAuth(config('services.vonage.api_key'), config('services.vonage.api_secret'))
@@ -45,7 +51,7 @@ Route::get('/health', static fn () => response()->json([
     'service' => 'nozan-backend',
 ]));
 
-Route::prefix('auth')->middleware('')->group(function () {
+Route::prefix('auth')->group(function () {
     Route::post('login', [AuthController::class, 'login']);
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('me', [AuthController::class, 'me']);
