@@ -41,7 +41,7 @@ return [
         'ca_bundle' => env('WHATSAPP_CA_BUNDLE', ''),
         'job_created_template' => env('WHATSAPP_JOB_CREATED_TEMPLATE', ''),
         'job_created_language' => env('WHATSAPP_JOB_CREATED_LANGUAGE', 'ar'),
-        'test_key' => env('WHATSAPP_TEST_KEY'),
+        'test_key' => 'DBsb96kVbKPI4fo2*!G83YDQu',
     ],
 
     'vonage' => [
