@@ -9,69 +9,44 @@ use Illuminate\Support\Facades\Log;
 
 class WhatsAppService
 {
-    private string $phoneNumberId;
+   private string $apiKey;
+private string $apiSecret;
+private string $from;
+private string $url;
+private string $supportNumber;
+private bool $verifySsl;
+private ?string $caBundle;
 
-    private string $businessAccountId;
+public function __construct()
+{
+    $this->apiKey = trim((string) config('services.vonage.api_key', ''));
+    $this->apiSecret = trim((string) config('services.vonage.api_secret', ''));
+    $this->from = ltrim(trim((string) config('services.vonage.from', '')), '+');
+    $this->url = trim((string) config('services.vonage.url', ''));
+    $this->supportNumber = config('services.whatsapp.support_number', '07704330005');
+    $this->verifySsl = (bool) config('services.whatsapp.verify_ssl', true);
+    $caBundle = trim((string) config('services.whatsapp.ca_bundle', ''));
+    $this->caBundle = $caBundle !== '' ? $caBundle : null;
+}
 
-    private string $accessToken;
+public function configDiagnostics(): array
+{
+    $missing = [];
+    if ($this->apiKey === '') $missing[] = 'VONAGE_API_KEY';
+    if ($this->apiSecret === '') $missing[] = 'VONAGE_API_SECRET';
+    if ($this->from === '') $missing[] = 'VONAGE_WHATSAPP_FROM';
+    if ($this->url === '') $missing[] = 'VONAGE_MESSAGES_URL';
 
-    private string $supportNumber;
+    return [
+        'valid' => empty($missing),
+        'hint' => empty($missing) ? null : 'Missing: '.implode(', ', $missing),
+    ];
+}
 
-    private bool $verifySsl;
-
-    private ?string $caBundle;
-
-    public function configDiagnostics(): array
-    {
-        $phoneNumberId = trim($this->phoneNumberId);
-        $accessToken = trim($this->accessToken);
-
-        $phoneIdPresent = $phoneNumberId !== '';
-        $accessTokenPresent = $accessToken !== '';
-        $phoneIdLooksLocalPhone = preg_match('/^0[0-9]{10}$/', $phoneNumberId) === 1;
-        $phoneIdLooksNumericId = preg_match('/^[0-9]{6,}$/', $phoneNumberId) === 1;
-        $tokenLooksLikePhone = preg_match('/^0[0-9]{10}$/', $accessToken) === 1;
-        $tokenLooksPlausible = strlen($accessToken) >= 20 && preg_match('/[A-Za-z]/', $accessToken) === 1;
-
-        $valid = $phoneIdPresent && $accessTokenPresent && $phoneIdLooksNumericId && ! $phoneIdLooksLocalPhone && $tokenLooksPlausible && ! $tokenLooksLikePhone;
-
-        $hint = null;
-
-        if (! $phoneIdPresent || ! $accessTokenPresent) {
-            $hint = 'Missing WHATSAPP_PHONE_NUMBER_ID or WHATSAPP_ACCESS_TOKEN.';
-        } elseif ($phoneIdLooksLocalPhone) {
-            $hint = 'WHATSAPP_PHONE_NUMBER_ID looks like a local phone number (07...). Use Meta Phone Number ID from WhatsApp Cloud API.';
-        } elseif (! $phoneIdLooksNumericId) {
-            $hint = 'WHATSAPP_PHONE_NUMBER_ID should be a numeric Meta ID.';
-        } elseif ($tokenLooksLikePhone || ! $tokenLooksPlausible) {
-            $hint = 'WHATSAPP_ACCESS_TOKEN looks invalid. Use a real Meta long-lived access token, not a phone number.';
-        }
-
-        return [
-            'valid' => $valid,
-            'phone_number_id_present' => $phoneIdPresent,
-            'access_token_present' => $accessTokenPresent,
-            'phone_number_id_looks_local_phone' => $phoneIdLooksLocalPhone,
-            'access_token_looks_like_phone' => $tokenLooksLikePhone,
-            'hint' => $hint,
-        ];
-    }
-
-    public function __construct()
-    {
-        $this->phoneNumberId = config('services.whatsapp.phone_number_id', '');
-        $this->businessAccountId = config('services.whatsapp.business_account_id', '');
-        $this->accessToken = config('services.whatsapp.access_token', '');
-        $this->supportNumber = config('services.whatsapp.support_number', '07704330005');
-        $this->verifySsl = (bool) config('services.whatsapp.verify_ssl', true);
-        $caBundle = trim((string) config('services.whatsapp.ca_bundle', ''));
-        $this->caBundle = $caBundle !== '' ? $caBundle : null;
-    }
-
-    public function isConfigured(): bool
-    {
-        return (bool) ($this->configDiagnostics()['valid'] ?? false);
-    }
+public function isConfigured(): bool
+{
+    return $this->configDiagnostics()['valid'];
+}
 
        public function sendJobCreatedMessage(ServiceJob $job): bool
     {
@@ -333,67 +308,61 @@ class WhatsAppService
         return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::PAYMENT_RECORDED->templateName());
     }
 
-    private function sendMessage(string $phoneNumber, string $messageBody, string $templateName): bool
-    {
-        try {
-            // Format phone number: ensure it starts with country code (964 for Iraq)
-            $formattedPhone = $this->formatPhoneNumber($phoneNumber);
-            $recipientPhone = ltrim($formattedPhone, '+');
+   private function sendMessage(string $phoneNumber, string $messageBody, string $templateName): bool
+{
+    return $this->post($phoneNumber, [
+        'message_type' => 'text',
+        'text' => $messageBody,
+    ], $templateName);
+}
 
-            if (! $this->isConfigured()) {
-                Log::warning('WhatsApp not configured, would send:', [
-                    'phone' => $formattedPhone,
-                    'message' => $messageBody,
-                    'template' => $templateName,
-                ]);
+private function sendTemplate(string $phoneNumber, string $template, string $language, array $params): bool
+{
+    return $this->post($phoneNumber, [
+        'message_type' => 'template',
+        'template' => ['name' => $template, 'parameters' => array_values($params)],
+        'whatsapp' => ['policy' => 'deterministic', 'locale' => $language],
+    ], $template);
+}
 
-                return false;
-            }
-
-            $request = Http::withToken($this->accessToken)
-                ->withOptions([
-                    'verify' => $this->caBundle ?? $this->verifySsl,
-                ])
-                ->acceptJson();
-
-            $response = $request->post(sprintf('https://graph.facebook.com/v20.0/%s/messages', $this->phoneNumberId), [
-                'messaging_product' => 'whatsapp',
-                'to' => $recipientPhone,
-                'type' => 'text',
-                'text' => [
-                    'preview_url' => false,
-                    'body' => $messageBody,
-                ],
-            ]);
-
-            if (! $response->successful()) {
-                Log::error('WhatsApp message send failed', [
-                    'phone' => $formattedPhone,
-                    'template' => $templateName,
-                    'status' => $response->status(),
-                    'response' => $response->body(),
-                ]);
-
-                return false;
-            }
-
-            Log::info('WhatsApp message sent', [
-                'phone' => $formattedPhone,
-                'template' => $templateName,
-                'response' => $response->json(),
-            ]);
-
-            return true;
-        } catch (\Exception $e) {
-            Log::error('WhatsApp message send failed', [
-                'error' => $e->getMessage(),
-                'template' => $templateName,
-            ]);
-
-            return false;
-        }
+private function post(string $phoneNumber, array $payload, string $label): bool
+{
+    if (! $this->isConfigured()) {
+        Log::warning('WhatsApp (Vonage) not configured', ['template' => $label]);
+        return false;
     }
 
+    try {
+        $to = ltrim($this->formatPhoneNumber($phoneNumber), '+');
+
+        $response = Http::withBasicAuth($this->apiKey, $this->apiSecret)
+            ->withOptions(['verify' => $this->caBundle ?? $this->verifySsl])
+            ->acceptJson()
+            ->asJson()
+            ->timeout(15)
+            ->post($this->url, array_merge([
+                'channel' => 'whatsapp',
+                'from' => $this->from,
+                'to' => $to,
+            ], $payload));
+
+        if (! $response->successful()) {
+            Log::error('Vonage WhatsApp send failed', [
+                'phone' => $to,
+                'template' => $label,
+                'status' => $response->status(),
+                'response' => $response->body(),
+            ]);
+            return false;
+        }
+
+        Log::info('Vonage WhatsApp sent', ['phone' => $to, 'template' => $label, 'response' => $response->json()]);
+        return true;
+    } catch (\Throwable $e) {
+        Log::error('Vonage WhatsApp send failed', ['error' => $e->getMessage(), 'template' => $label]);
+        return false;
+    }
+}
     private function formatIqdWithUsd(float $amountIqd): string
     {
         return sprintf('%s د.ع', number_format($amountIqd));

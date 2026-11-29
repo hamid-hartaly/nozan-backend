@@ -36,12 +36,18 @@ return [
     ],
 
     'whatsapp' => [
-        'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID', ''),
-        'business_account_id' => env('WHATSAPP_BUSINESS_ACCOUNT_ID', ''),
-        'access_token' => env('WHATSAPP_ACCESS_TOKEN', ''),
         'support_number' => env('WHATSAPP_SUPPORT_NUMBER', '07704330005'),
         'verify_ssl' => env('WHATSAPP_VERIFY_SSL', true),
         'ca_bundle' => env('WHATSAPP_CA_BUNDLE', ''),
+        'job_created_template' => env('WHATSAPP_JOB_CREATED_TEMPLATE', ''),
+        'job_created_language' => env('WHATSAPP_JOB_CREATED_LANGUAGE', 'ar'),
+    ],
+
+    'vonage' => [
+        'url' => env('VONAGE_MESSAGES_URL', 'https://messages-sandbox.nexmo.com/v1/messages'),
+        'api_key' => env('VONAGE_API_KEY'),
+        'api_secret' => env('VONAGE_API_SECRET'),
+        'from' => env('VONAGE_WHATSAPP_FROM'),
     ],
         'standing' => [
         'url' => env('STANDING_SMS_URL', 'https://gateway.standingtech.com/api/v4/sms/send'),
