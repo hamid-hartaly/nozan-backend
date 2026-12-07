@@ -6,11 +6,10 @@ use App\Enums\WhatsAppEvent;
 use App\Models\ServiceJob;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-
+use Firebase\JWT\JWT;
 class WhatsAppService
-{
-   private string $apiKey;
-private string $apiSecret;
+{private string $applicationId;
+private string $privateKey;
 private string $from;
 private string $url;
 private string $supportNumber;
@@ -19,8 +18,8 @@ private ?string $caBundle;
 
 public function __construct()
 {
-    $this->apiKey = trim((string) config('services.vonage.api_key', ''));
-    $this->apiSecret = trim((string) config('services.vonage.api_secret', ''));
+    $this->applicationId = trim((string) config('services.vonage.application_id', ''));
+    $this->privateKey = (string) base64_decode((string) config('services.vonage.private_key_base64', ''));
     $this->from = ltrim(trim((string) config('services.vonage.from', '')), '+');
     $this->url = trim((string) config('services.vonage.url', ''));
     $this->supportNumber = config('services.whatsapp.support_number', '07704330005');
@@ -32,8 +31,8 @@ public function __construct()
 public function configDiagnostics(): array
 {
     $missing = [];
-    if ($this->apiKey === '') $missing[] = 'VONAGE_API_KEY';
-    if ($this->apiSecret === '') $missing[] = 'VONAGE_API_SECRET';
+    if ($this->applicationId === '') $missing[] = 'VONAGE_APPLICATION_ID';
+    if ($this->privateKey === '') $missing[] = 'VONAGE_PRIVATE_KEY_BASE64';
     if ($this->from === '') $missing[] = 'VONAGE_WHATSAPP_FROM';
     if ($this->url === '') $missing[] = 'VONAGE_MESSAGES_URL';
 
@@ -46,6 +45,18 @@ public function configDiagnostics(): array
 public function isConfigured(): bool
 {
     return $this->configDiagnostics()['valid'];
+}
+
+public function jwt(): string
+{
+    $now = time();
+
+    return JWT::encode([
+        'application_id' => $this->applicationId,
+        'iat' => $now,
+        'exp' => $now + 900,
+        'jti' => bin2hex(random_bytes(16)),
+    ], $this->privateKey, 'RS256');
 }
 
        public function sendJobCreatedMessage(ServiceJob $job): bool
@@ -150,6 +161,7 @@ public function isConfigured(): bool
 
     public function sendBookingSubmittedMessage(string $customerPhone, ?string $customerName = null): bool
     {
+        Log::warning('WhatsApp: Skipping message - service not configured');
         if (! $this->isConfigured()) {
             Log::warning('WhatsApp: Skipping booking submitted message - service not configured', [
                 'phone_number_id_present' => $this->phoneNumberId !== '',
@@ -335,7 +347,7 @@ private function post(string $phoneNumber, array $payload, string $label): bool
     try {
         $to = ltrim($this->formatPhoneNumber($phoneNumber), '+');
 
-        $response = Http::withBasicAuth($this->apiKey, $this->apiSecret)
+        $response = Http::withToken($this->jwt())
             ->withOptions(['verify' => $this->caBundle ?? $this->verifySsl])
             ->acceptJson()
             ->asJson()

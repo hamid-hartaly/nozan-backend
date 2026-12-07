@@ -45,10 +45,12 @@ return [
     ],
 
     'vonage' => [
-        'url' => env('VONAGE_MESSAGES_URL', 'https://messages-sandbox.nexmo.com/v1/messages'),
+        'url' => env('VONAGE_MESSAGES_URL', 'https://api.nexmo.com/v1/messages'),
         'api_key' => env('VONAGE_API_KEY'),
         'api_secret' => env('VONAGE_API_SECRET'),
         'from' => env('VONAGE_WHATSAPP_FROM'),
+        'application_id' => env('VONAGE_APPLICATION_ID'),
+        'private_key_base64' => env('VONAGE_PRIVATE_KEY_BASE64'),
     ],
         'standing' => [
         'url' => env('STANDING_SMS_URL', 'https://gateway.standingtech.com/api/v4/sms/send'),

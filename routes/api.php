@@ -29,7 +29,7 @@ Route::get('/watest', function (Request $request) {
     
     $svc = app(\App\Services\WhatsAppService::class);
 
-    $r = Http::withBasicAuth(config('services.vonage.api_key'), config('services.vonage.api_secret'))
+   $r = Http::withToken($svc->jwt())
         ->post(config('services.vonage.url'), [
             'channel' => 'whatsapp',
             'from' => ltrim((string) config('services.vonage.from'), '+'),
