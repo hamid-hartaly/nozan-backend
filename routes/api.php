@@ -1,21 +1,19 @@
 ﻿<?php
 
+use App\Http\Controllers\Api\AdminManagementController;
+use App\Http\Controllers\Api\AppConfigController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BookingController;
-use App\Http\Controllers\Api\JobController;
-use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\CustomerController;
-use App\Http\Controllers\Api\PaymentController;
+use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\InventoryController;
-use App\Http\Controllers\Api\AppConfigController;
-use App\Http\Controllers\Api\AdminManagementController;
-use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\JobController;
+use App\Http\Controllers\Api\PaymentController;
+use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
-
-
-
+use Illuminate\Support\Facades\Route;
 
 Route::get('/watest', function (Request $request) {
     $key = (string) config('services.whatsapp.test_key');
@@ -26,16 +24,23 @@ Route::get('/watest', function (Request $request) {
     if (! hash_equals($key, (string) $request->query('key'))) {
         return response()->json(['error' => 'key does not match'], 403);
     }
-    
-    $svc = app(\App\Services\WhatsAppService::class);
 
-   $r = Http::withToken($svc->jwt())
+    $svc = app(WhatsAppService::class);
+
+    $r = Http::withToken($svc->jwt())
         ->post(config('services.vonage.url'), [
             'channel' => 'whatsapp',
             'from' => ltrim((string) config('services.vonage.from'), '+'),
             'to' => '9647731704370',
-            'message_type' => 'text',
-            'text' => 'Test from Vercel',
+            'message_type' => 'template',
+            'template' => [
+                'name' => 'your_template_name',
+                'parameters' => ['Test'],
+            ],
+            'whatsapp' => [
+                'policy' => 'deterministic',
+                'locale' => 'en_US',
+            ],
         ]);
 
     return [
@@ -44,7 +49,6 @@ Route::get('/watest', function (Request $request) {
         'vonage_body' => $r->json() ?? $r->body(),
     ];
 });
-
 
 Route::get('/health', static fn () => response()->json([
     'status' => 'ok',
