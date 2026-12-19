@@ -12,41 +12,17 @@ use App\Http\Controllers\Api\JobController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/watest', function (Request $request) {
     $key = (string) config('services.whatsapp.test_key');
-
-    if ($key === '') {
-        return response()->json(['error' => 'test_key is EMPTY on server. Check config/services.php and the Laravel Cloud env var, then redeploy.'], 500);
-    }
-    if (! hash_equals($key, (string) $request->query('key'))) {
-        return response()->json(['error' => 'key does not match'], 403);
-    }
+    abort_unless($key !== '' && hash_equals($key, (string) $request->query('key')), 404);
 
     $svc = app(WhatsAppService::class);
 
-    $r = Http::withToken($svc->jwt())
-        ->post(config('services.vonage.url'), [
-            'channel' => 'whatsapp',
-            'from' => ltrim((string) config('services.vonage.from'), '+'),
-            'to' => '9647731704370',
-            'message_type' => 'template',
-            'template' => [
-                'name' => 'your_template_name',
-                'parameters' => ['Test'],
-            ],
-            'whatsapp' => [
-                'policy' => 'deterministic',
-                'locale' => 'en_US',
-            ],
-        ]);
-
     return [
         'config' => $svc->configDiagnostics(),
-        'vonage_status' => $r->status(),
-        'vonage_body' => $r->json() ?? $r->body(),
+        'sent' => $svc->sendManualTestMessage('07731704370', 'Test'),
     ];
 });
 

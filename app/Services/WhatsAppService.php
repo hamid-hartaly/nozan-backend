@@ -6,81 +6,48 @@ use App\Enums\WhatsAppEvent;
 use App\Models\ServiceJob;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Firebase\JWT\JWT;
+
 class WhatsAppService
-{private string $applicationId;
-private string $privateKey;
-private string $from;
-private string $url;
-private string $supportNumber;
-private bool $verifySsl;
-private ?string $caBundle;
-
-public function __construct()
 {
-    $this->applicationId = trim((string) config('services.vonage.application_id', ''));
-    $this->privateKey = (string) base64_decode((string) config('services.vonage.private_key_base64', ''));
-    $this->from = ltrim(trim((string) config('services.vonage.from', '')), '+');
-    $this->url = trim((string) config('services.vonage.url', ''));
-    $this->supportNumber = config('services.whatsapp.support_number', '07704330005');
-    $this->verifySsl = (bool) config('services.whatsapp.verify_ssl', true);
-    $caBundle = trim((string) config('services.whatsapp.ca_bundle', ''));
-    $this->caBundle = $caBundle !== '' ? $caBundle : null;
-}
+    private string $supportNumber;
 
-public function configDiagnostics(): array
-{
-    $missing = [];
-    if ($this->applicationId === '') $missing[] = 'VONAGE_APPLICATION_ID';
-    if ($this->privateKey === '') $missing[] = 'VONAGE_PRIVATE_KEY_BASE64';
-    if ($this->from === '') $missing[] = 'VONAGE_WHATSAPP_FROM';
-    if ($this->url === '') $missing[] = 'VONAGE_MESSAGES_URL';
+    public function __construct()
+    {
+        $this->supportNumber = (string) config('services.whatsapp.support_number', '07704330005');
+    }
 
-    return [
-        'valid' => empty($missing),
-        'hint' => empty($missing) ? null : 'Missing: '.implode(', ', $missing),
-    ];
-}
+    public function configDiagnostics(): array
+    {
+        $missing = [];
 
-public function isConfigured(): bool
-{
-    return $this->configDiagnostics()['valid'];
-}
+        if (trim((string) config('services.standing.token', '')) === '') {
+            $missing[] = 'STANDING_SMS_TOKEN';
+        }
+        if (trim((string) config('services.standing.url', '')) === '') {
+            $missing[] = 'STANDING_SMS_URL';
+        }
+        if (trim((string) config('services.standing.sender_id', '')) === '') {
+            $missing[] = 'STANDING_SMS_SENDER_ID';
+        }
 
-public function jwt(): string
-{
-    $now = time();
+        return [
+            'valid' => empty($missing),
+            'hint' => empty($missing) ? null : 'Missing: '.implode(', ', $missing),
+        ];
+    }
 
-    return JWT::encode([
-        'application_id' => $this->applicationId,
-        'iat' => $now,
-        'exp' => $now + 900,
-        'jti' => bin2hex(random_bytes(16)),
-    ], $this->privateKey, 'RS256');
-}
+    public function isConfigured(): bool
+    {
+        return (bool) ($this->configDiagnostics()['valid'] ?? false);
+    }
 
-       public function sendJobCreatedMessage(ServiceJob $job): bool
+    public function sendJobCreatedMessage(ServiceJob $job): bool
     {
         if (! $this->isConfigured() || ! $job->customer_phone) {
             return false;
         }
 
         $issue = trim(preg_replace('/\s+/', ' ', (string) $job->issue)) ?: '-';
-
-        if (config('services.whatsapp.job_created_template')) {
-            return $this->sendTemplate(
-                $job->customer_phone,
-                (string) config('services.whatsapp.job_created_template'),
-                (string) config('services.whatsapp.job_created_language', 'ar'),
-                [
-                    $this->safeCustomerName($job->customer_name),
-                    (string) $job->job_code,
-                    $this->safeDeviceName($job->tv_model),
-                    $issue,
-                    $this->buildTrackingUrl($job),
-                ]
-            );
-        }
 
         $message = implode("\n", [
             "سڵاو {$this->safeCustomerName($job->customer_name)}،",
@@ -105,67 +72,11 @@ public function jwt(): string
         return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::JOB_CREATED->templateName());
     }
 
-        private function sendViaStanding(string $phoneNumber, string $messageBody, string $templateName): bool
-    {
-        $token = trim((string) config('services.standing.token', ''));
-        $url = trim((string) config('services.standing.url', ''));
-
-        if ($token === '' || $url === '') {
-            Log::warning('Standing: token or url is not configured', ['template' => $templateName]);
-
-            return false;
-        }
-
-        try {
-            $recipient = ltrim($this->formatPhoneNumber($phoneNumber), '+');
-
-            $response = Http::withToken($token)
-                ->acceptJson()
-                ->asJson()
-                ->timeout(15)
-                ->post($url, [
-                    'recipient' => $recipient,
-                    'sender_id' => config('services.standing.sender_id'),
-                    'type' => config('services.standing.type', 'whatsapp'),
-                    'message' => $messageBody,
-                    'lang' => 'en',
-                ]);
-
-            if (! $response->successful()) {
-                Log::error('Standing message send failed', [
-                    'phone' => $recipient,
-                    'template' => $templateName,
-                    'status' => $response->status(),
-                    'response' => $response->body(),
-                ]);
-
-                return false;
-            }
-
-            Log::info('Standing message sent', [
-                'phone' => $recipient,
-                'template' => $templateName,
-                'response' => $response->json(),
-            ]);
-
-            return true;
-        } catch (\Throwable $e) {
-            Log::error('Standing message send failed', [
-                'error' => $e->getMessage(),
-                'template' => $templateName,
-            ]);
-
-            return false;
-        }
-    }
-
     public function sendBookingSubmittedMessage(string $customerPhone, ?string $customerName = null): bool
     {
-        Log::warning('WhatsApp: Skipping message - service not configured');
         if (! $this->isConfigured()) {
             Log::warning('WhatsApp: Skipping booking submitted message - service not configured', [
-                'phone_number_id_present' => $this->phoneNumberId !== '',
-                'access_token_present' => $this->accessToken !== '',
+                'hint' => $this->configDiagnostics()['hint'] ?? null,
             ]);
 
             return false;
@@ -194,8 +105,7 @@ public function jwt(): string
     {
         if (! $this->isConfigured()) {
             Log::warning('WhatsApp: Skipping manual test message - service not configured', [
-                'phone_number_id_present' => $this->phoneNumberId !== '',
-                'access_token_present' => $this->accessToken !== '',
+                'hint' => $this->configDiagnostics()['hint'] ?? null,
             ]);
 
             return false;
@@ -320,61 +230,106 @@ public function jwt(): string
         return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::PAYMENT_RECORDED->templateName());
     }
 
-   private function sendMessage(string $phoneNumber, string $messageBody, string $templateName): bool
-{
-    return $this->post($phoneNumber, [
-        'message_type' => 'text',
-        'text' => $messageBody,
-    ], $templateName);
-}
-
-private function sendTemplate(string $phoneNumber, string $template, string $language, array $params): bool
-{
-    return $this->post($phoneNumber, [
-        'message_type' => 'template',
-        'template' => ['name' => $template, 'parameters' => array_values($params)],
-        'whatsapp' => ['policy' => 'deterministic', 'locale' => $language],
-    ], $template);
-}
-
-private function post(string $phoneNumber, array $payload, string $label): bool
-{
-    if (! $this->isConfigured()) {
-        Log::warning('WhatsApp (Vonage) not configured', ['template' => $label]);
-        return false;
-    }
-
-    try {
-        $to = ltrim($this->formatPhoneNumber($phoneNumber), '+');
-
-        $response = Http::withToken($this->jwt())
-            ->withOptions(['verify' => $this->caBundle ?? $this->verifySsl])
-            ->acceptJson()
-            ->asJson()
-            ->timeout(15)
-            ->post($this->url, array_merge([
-                'channel' => 'whatsapp',
-                'from' => $this->from,
-                'to' => $to,
-            ], $payload));
-
-        if (! $response->successful()) {
-            Log::error('Vonage WhatsApp send failed', [
-                'phone' => $to,
-                'template' => $label,
-                'status' => $response->status(),
-                'response' => $response->body(),
+    public function sendPromiseReminderMessage(ServiceJob $job): bool
+    {
+        if (! $this->isConfigured()) {
+            Log::warning('WhatsApp: Skipping promise reminder - service not configured', [
+                'job_code' => $job->job_code,
             ]);
+
             return false;
         }
 
-        Log::info('Vonage WhatsApp sent', ['phone' => $to, 'template' => $label, 'response' => $response->json()]);
-        return true;
-    } catch (\Throwable $e) {
-        Log::error('Vonage WhatsApp send failed', ['error' => $e->getMessage(), 'template' => $label]);
-        return false;
+        if (! $job->customer_phone) {
+            Log::info('WhatsApp: Skipping promise reminder - missing customer phone', [
+                'job_code' => $job->job_code,
+            ]);
+
+            return false;
+        }
+
+        $customerName = $this->safeCustomerName($job->customer_name);
+        $deviceName = $this->safeDeviceName($job->tv_model);
+        $promiseDate = $job->promised_completion_at
+            ? $job->promised_completion_at->format('Y-m-d')
+            : 'N/A';
+
+        $message = sprintf(
+            "سڵاو %s،\n\nیادکردنەوە: ئامێرەکەتان بۆ چاككراوە سبەینێ (%s) دیاری کراوە.\n\nژمارەی جۆب: %s\nئامێر: %s\n\nژمارەی سەنتەر: %s\n\nمرحبا %s،\n\nتذكير: موعد تسليم جهازكم هو %s.\n\nرقم الطلب: %s\nالجهاز: %s\n\nرقم المركز: %s",
+            $customerName,
+            $promiseDate,
+            (string) $job->job_code,
+            $deviceName,
+            $this->supportNumber,
+            $customerName,
+            $promiseDate,
+            (string) $job->job_code,
+            $deviceName,
+            $this->supportNumber,
+        );
+
+        return $this->sendMessage($job->customer_phone, $message, 'promise_reminder');
     }
-}
+
+    private function sendMessage(string $phoneNumber, string $messageBody, string $templateName): bool
+    {
+        return $this->sendViaStanding($phoneNumber, $messageBody, $templateName);
+    }
+
+    private function sendViaStanding(string $phoneNumber, string $messageBody, string $templateName): bool
+    {
+        $token = trim((string) config('services.standing.token', ''));
+        $url = trim((string) config('services.standing.url', ''));
+
+        if ($token === '' || $url === '') {
+            Log::warning('Standing: token or url is not configured', ['template' => $templateName]);
+
+            return false;
+        }
+
+        try {
+            $recipient = ltrim($this->formatPhoneNumber($phoneNumber), '+');
+
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->asJson()
+                ->timeout(15)
+                ->post($url, [
+                    'recipient' => $recipient,
+                    'sender_id' => config('services.standing.sender_id'),
+                    'type' => config('services.standing.type', 'whatsapp'),
+                    'message' => $messageBody,
+                    'lang' => 'en',
+                ]);
+
+            if (! $response->successful()) {
+                Log::error('Standing message send failed', [
+                    'phone' => $recipient,
+                    'template' => $templateName,
+                    'status' => $response->status(),
+                    'response' => $response->body(),
+                ]);
+
+                return false;
+            }
+
+            Log::info('Standing message sent', [
+                'phone' => $recipient,
+                'template' => $templateName,
+                'response' => $response->json(),
+            ]);
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::error('Standing message send failed', [
+                'error' => $e->getMessage(),
+                'template' => $templateName,
+            ]);
+
+            return false;
+        }
+    }
+
     private function formatIqdWithUsd(float $amountIqd): string
     {
         return sprintf('%s د.ع', number_format($amountIqd));
@@ -425,47 +380,6 @@ private function post(string $phoneNumber, array $payload, string $label): bool
         $safeName = trim((string) $deviceName);
 
         return $safeName !== '' ? $safeName : 'TV';
-    }
-
-    public function sendPromiseReminderMessage(ServiceJob $job): bool
-    {
-        if (! $this->isConfigured()) {
-            Log::warning('WhatsApp: Skipping promise reminder - service not configured', [
-                'job_code' => $job->job_code,
-            ]);
-
-            return false;
-        }
-
-        if (! $job->customer_phone) {
-            Log::info('WhatsApp: Skipping promise reminder - missing customer phone', [
-                'job_code' => $job->job_code,
-            ]);
-
-            return false;
-        }
-
-        $customerName = $this->safeCustomerName($job->customer_name);
-        $deviceName = $this->safeDeviceName($job->tv_model);
-        $promiseDate = $job->promised_completion_at
-            ? $job->promised_completion_at->format('Y-m-d')
-            : 'N/A';
-
-        $message = sprintf(
-            "سڵاو %s،\n\nیادکردنەوە: ئامێرەکەتان بۆ چاككراوە سبەینێ (%s) دیاری کراوە.\n\nژمارەی جۆب: %s\nئامێر: %s\n\nژمارەی سەنتەر: %s\n\nمرحبا %s،\n\nتذكير: موعد تسليم جهازكم هو %s.\n\nرقم الطلب: %s\nالجهاز: %s\n\nرقم المركز: %s",
-            $customerName,
-            $promiseDate,
-            (string) $job->job_code,
-            $deviceName,
-            $this->supportNumber,
-            $customerName,
-            $promiseDate,
-            (string) $job->job_code,
-            $deviceName,
-            $this->supportNumber,
-        );
-
-        return $this->sendMessage($job->customer_phone, $message, 'promise_reminder');
     }
 
     private function safeCategory(?string $category): string
