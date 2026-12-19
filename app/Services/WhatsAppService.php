@@ -2,32 +2,53 @@
 
 namespace App\Services;
 
-use App\Enums\WhatsAppEvent;
 use App\Models\ServiceJob;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class WhatsAppService
 {
+    private string $apiKey;
+
+    private string $apiSecret;
+
+    private string $from;
+
+    private string $url;
+
     private string $supportNumber;
+
+    private bool $verifySsl;
+
+    private ?string $caBundle;
 
     public function __construct()
     {
+        $this->apiKey = trim((string) config('services.vonage.api_key', ''));
+        $this->apiSecret = trim((string) config('services.vonage.api_secret', ''));
+        $this->from = ltrim(trim((string) config('services.vonage.from', '')), '+');
+        $this->url = trim((string) config('services.vonage.url', ''));
         $this->supportNumber = (string) config('services.whatsapp.support_number', '07704330005');
+        $this->verifySsl = (bool) config('services.whatsapp.verify_ssl', true);
+        $caBundle = trim((string) config('services.whatsapp.ca_bundle', ''));
+        $this->caBundle = $caBundle !== '' ? $caBundle : null;
     }
 
     public function configDiagnostics(): array
     {
         $missing = [];
 
-        if (trim((string) config('services.standing.token', '')) === '') {
-            $missing[] = 'STANDING_SMS_TOKEN';
+        if ($this->apiKey === '') {
+            $missing[] = 'VONAGE_API_KEY';
         }
-        if (trim((string) config('services.standing.url', '')) === '') {
-            $missing[] = 'STANDING_SMS_URL';
+        if ($this->apiSecret === '') {
+            $missing[] = 'VONAGE_API_SECRET';
         }
-        if (trim((string) config('services.standing.sender_id', '')) === '') {
-            $missing[] = 'STANDING_SMS_SENDER_ID';
+        if ($this->from === '') {
+            $missing[] = 'VONAGE_WHATSAPP_FROM';
+        }
+        if ($this->url === '') {
+            $missing[] = 'VONAGE_MESSAGES_URL';
         }
 
         return [
@@ -47,29 +68,37 @@ class WhatsAppService
             return false;
         }
 
+        $customerName = $this->safeCustomerName($job->customer_name);
+        $deviceName = $this->safeDeviceName($job->tv_model);
         $issue = trim(preg_replace('/\s+/', ' ', (string) $job->issue)) ?: '-';
+        $trackingUrl = $this->buildTrackingUrl($job);
 
         $message = implode("\n", [
-            "سڵاو {$this->safeCustomerName($job->customer_name)}،",
+            "سڵاو {$customerName}،",
             '',
             'کارەکە ئێستا لە دۆخی چاوەڕوانیدایە',
             "ژمارەی کار: {$job->job_code}",
-            "ئامێر: {$this->safeDeviceName($job->tv_model)}",
+            "ئامێر: {$deviceName}",
             "کێشە: {$issue}",
             '',
-            "بۆ بەدواداچوون: {$this->buildTrackingUrl($job)}",
+            "بۆ بەدواداچوون: {$trackingUrl}",
             '',
-            "مرحبا {$this->safeCustomerName($job->customer_name)}،",
+            "مرحبا {$customerName}،",
             'طلبكم الآن في حالة الانتظار.',
             "رقم الطلب: {$job->job_code}",
-            "الجهاز: {$this->safeDeviceName($job->tv_model)}",
+            "الجهاز: {$deviceName}",
             "المشكلة: {$issue}",
-            "للمتابعة: {$this->buildTrackingUrl($job)}",
+            "للمتابعة: {$trackingUrl}",
             '',
             'شكراً لثقتكم بمركز نوزان.',
         ]);
 
-        return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::JOB_CREATED->templateName());
+        return $this->sendEvent(
+            $job->customer_phone,
+            'job_created',
+            [$customerName, (string) $job->job_code, $deviceName, $issue, $trackingUrl],
+            $message
+        );
     }
 
     public function sendBookingSubmittedMessage(string $customerPhone, ?string $customerName = null): bool
@@ -98,7 +127,12 @@ class WhatsAppService
             $this->supportNumber,
         );
 
-        return $this->sendMessage($customerPhone, $message, 'booking_submitted');
+        return $this->sendEvent(
+            $customerPhone,
+            'booking_submitted',
+            [$safeName, $this->supportNumber],
+            $message
+        );
     }
 
     public function sendManualTestMessage(string $phoneNumber, ?string $customerName = null): bool
@@ -149,7 +183,12 @@ class WhatsAppService
             $deviceName
         );
 
-        return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::JOB_REPAIR_STARTED->templateName());
+        return $this->sendEvent(
+            $job->customer_phone,
+            'repair_started',
+            [$customerName, (string) $job->job_code, $deviceName],
+            $message
+        );
     }
 
     public function sendJobFinishedMessage(ServiceJob $job): bool
@@ -175,7 +214,12 @@ class WhatsAppService
             $priceLabel
         );
 
-        return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::JOB_FINISHED->templateName());
+        return $this->sendEvent(
+            $job->customer_phone,
+            'job_finished',
+            [$customerName, (string) $job->job_code, $deviceName, $priceLabel],
+            $message
+        );
     }
 
     public function sendReadyForPickupMessage(ServiceJob $job): bool
@@ -201,7 +245,12 @@ class WhatsAppService
             $remainingLabel
         );
 
-        return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::JOB_READY_FOR_PICKUP->templateName());
+        return $this->sendEvent(
+            $job->customer_phone,
+            'ready_for_pickup',
+            [$customerName, (string) $job->job_code, $deviceName, $remainingLabel],
+            $message
+        );
     }
 
     public function sendPaymentRecordedMessage(ServiceJob $job, int $amountIqd): bool
@@ -227,7 +276,12 @@ class WhatsAppService
             $remainingLabel
         );
 
-        return $this->sendMessage($job->customer_phone, $message, WhatsAppEvent::PAYMENT_RECORDED->templateName());
+        return $this->sendEvent(
+            $job->customer_phone,
+            'payment_recorded',
+            [$customerName, $paidAmountLabel, (string) $job->job_code, $remainingLabel],
+            $message
+        );
     }
 
     public function sendPromiseReminderMessage(ServiceJob $job): bool
@@ -268,44 +322,81 @@ class WhatsAppService
             $this->supportNumber,
         );
 
-        return $this->sendMessage($job->customer_phone, $message, 'promise_reminder');
+        return $this->sendEvent(
+            $job->customer_phone,
+            'promise_reminder',
+            [$customerName, $promiseDate, (string) $job->job_code, $deviceName, $this->supportNumber],
+            $message
+        );
     }
 
-    private function sendMessage(string $phoneNumber, string $messageBody, string $templateName): bool
+
+    private function sendEvent(string $phoneNumber, string $event, array $templateParams, string $fallbackText): bool
     {
-        return $this->sendViaStanding($phoneNumber, $messageBody, $templateName);
+        $template = trim((string) config("services.whatsapp.templates.{$event}", ''));
+
+        if ($template !== '') {
+            return $this->sendTemplate(
+                $phoneNumber,
+                $template,
+                (string) config('services.whatsapp.template_language', 'ar'),
+                $templateParams,
+                $event
+            );
+        }
+
+        return $this->sendMessage($phoneNumber, $fallbackText, $event);
     }
 
-    private function sendViaStanding(string $phoneNumber, string $messageBody, string $templateName): bool
+    private function sendMessage(string $phoneNumber, string $messageBody, string $label): bool
     {
-        $token = trim((string) config('services.standing.token', ''));
-        $url = trim((string) config('services.standing.url', ''));
+        return $this->post($phoneNumber, [
+            'message_type' => 'text',
+            'text' => $messageBody,
+        ], $label);
+    }
 
-        if ($token === '' || $url === '') {
-            Log::warning('Standing: token or url is not configured', ['template' => $templateName]);
+    private function sendTemplate(string $phoneNumber, string $template, string $language, array $params, string $label): bool
+    {
+        return $this->post($phoneNumber, [
+            'message_type' => 'template',
+            'template' => [
+                'name' => $template,
+                'parameters' => array_map('strval', array_values($params)),
+            ],
+            'whatsapp' => [
+                'policy' => 'deterministic',
+                'locale' => $language,
+            ],
+        ], $label);
+    }
+
+    private function post(string $phoneNumber, array $payload, string $label): bool
+    {
+        if (! $this->isConfigured()) {
+            Log::warning('WhatsApp (Vonage) not configured', ['event' => $label]);
 
             return false;
         }
 
         try {
-            $recipient = ltrim($this->formatPhoneNumber($phoneNumber), '+');
+            $to = ltrim($this->formatPhoneNumber($phoneNumber), '+');
 
-            $response = Http::withToken($token)
+            $response = Http::withBasicAuth($this->apiKey, $this->apiSecret)
+                ->withOptions(['verify' => $this->caBundle ?? $this->verifySsl])
                 ->acceptJson()
                 ->asJson()
                 ->timeout(15)
-                ->post($url, [
-                    'recipient' => $recipient,
-                    'sender_id' => config('services.standing.sender_id'),
-                    'type' => config('services.standing.type', 'whatsapp'),
-                    'message' => $messageBody,
-                    'lang' => 'en',
-                ]);
+                ->post($this->url, array_merge([
+                    'channel' => 'whatsapp',
+                    'from' => $this->from,
+                    'to' => $to,
+                ], $payload));
 
             if (! $response->successful()) {
-                Log::error('Standing message send failed', [
-                    'phone' => $recipient,
-                    'template' => $templateName,
+                Log::error('Vonage WhatsApp send failed', [
+                    'phone' => $to,
+                    'event' => $label,
                     'status' => $response->status(),
                     'response' => $response->body(),
                 ]);
@@ -313,17 +404,17 @@ class WhatsAppService
                 return false;
             }
 
-            Log::info('Standing message sent', [
-                'phone' => $recipient,
-                'template' => $templateName,
+            Log::info('Vonage WhatsApp accepted', [
+                'phone' => $to,
+                'event' => $label,
                 'response' => $response->json(),
             ]);
 
             return true;
         } catch (\Throwable $e) {
-            Log::error('Standing message send failed', [
+            Log::error('Vonage WhatsApp send failed', [
                 'error' => $e->getMessage(),
-                'template' => $templateName,
+                'event' => $label,
             ]);
 
             return false;
@@ -337,25 +428,21 @@ class WhatsAppService
 
     private function formatPhoneNumber(string $phone): string
     {
-        // Remove common formatting characters
+
         $cleaned = preg_replace('/[^\d+]/', '', $phone);
 
-        // If starts with +, keep it
         if (str_starts_with($cleaned, '+')) {
             return $cleaned;
         }
 
-        // If starts with 964 (Iraq country code), add +
         if (str_starts_with($cleaned, '964')) {
             return '+'.$cleaned;
         }
 
-        // If starts with 07 or 09, replace with +964 7 or +964 9
         if (str_starts_with($cleaned, '07') || str_starts_with($cleaned, '09')) {
             return '+964'.substr($cleaned, 1);
         }
 
-        // Otherwise, assume Iraq and prefix with +964
         return '+964'.$cleaned;
     }
 
@@ -380,12 +467,5 @@ class WhatsAppService
         $safeName = trim((string) $deviceName);
 
         return $safeName !== '' ? $safeName : 'TV';
-    }
-
-    private function safeCategory(?string $category): string
-    {
-        $safeCategory = trim((string) $category);
-
-        return $safeCategory !== '' ? $safeCategory : 'OTHER';
     }
 }
