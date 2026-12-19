@@ -10,7 +10,6 @@ use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\JobController;
 use App\Http\Controllers\Api\PaymentController;
-use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -18,11 +17,27 @@ Route::get('/watest', function (Request $request) {
     $key = (string) config('services.whatsapp.test_key');
     abort_unless($key !== '' && hash_equals($key, (string) $request->query('key')), 404);
 
-    $svc = app(WhatsAppService::class);
+    $r = Http::withBasicAuth(
+        (string) config('services.vonage.api_key'),
+        (string) config('services.vonage.api_secret')
+    )
+        ->acceptJson()
+        ->asJson()
+        ->post((string) config('services.vonage.url'), [
+        'channel' => 'whatsapp',
+        'from' => ltrim((string) config('services.vonage.from'), '+'),
+        'to' => '9647731704370',
+        'message_type' => 'text',
+        'text' => 'Test',
+    ]);
 
     return [
-        'config' => $svc->configDiagnostics(),
-        'sent' => $svc->sendManualTestMessage('07731704370', 'Test'),
+        'url' => config('services.vonage.url'),
+        'from' => config('services.vonage.from'),
+        'key_in_use' => config('services.vonage.api_key'),
+        'secret_length' => strlen((string) config('services.vonage.api_secret')),
+        'status' => $r->status(),
+        'body' => $r->json() ?? $r->body(),
     ];
 });
 
